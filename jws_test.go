@@ -19,6 +19,7 @@ package jose
 import (
 	"crypto/x509"
 	"encoding/base64"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -119,6 +120,9 @@ func TestCompactParseJWS(t *testing.T) {
 		"////.eyJhbGciOiJYWVoifQ.c2lnbmF0dXJl",
 		// Invalid header
 		"cGF5bG9hZA.cGF5bG9hZA.c2lnbmF0dXJl",
+		// Too many parts
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.....................................................",
+		"eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl.cGF5bG9hZA.cGF5bG9hZA.cGF5bG9hZA....................",
 	}
 
 	for i := range failures {
@@ -126,6 +130,25 @@ func TestCompactParseJWS(t *testing.T) {
 		if err == nil {
 			t.Error("Able to parse invalid message")
 		}
+	}
+}
+
+func TestCompactParseJWSManySeparatorsBoundedAllocation(t *testing.T) {
+	// A compact JWS with a huge number of separators must be rejected without
+	// allocating memory proportional to the number of parts.
+	input := "eyJhbGciOiJYWVoifQ.cGF5bG9hZA.c2lnbmF0dXJl" + strings.Repeat(".", 1<<20)
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := parseSignedCompact(input, nil)
+	runtime.ReadMemStats(&after)
+
+	if err == nil {
+		t.Fatal("Able to parse invalid message with too many parts")
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(len(input)) {
+		t.Errorf("parsing a compact JWS with too many parts allocated %d bytes for a %d byte input", allocated, len(input))
 	}
 }
 
